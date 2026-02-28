@@ -34,8 +34,6 @@ describe("init onboarding registry contract", () => {
       "storage.memory.maxRecallConversations": 10,
       "auth.required": true,
       "auth.type": "bearer",
-      "telemetry.enabled": true,
-      "telemetry.otlp": "http://localhost:4318",
     });
     const state = resolveStateConfig(config);
     const memory = resolveMemoryConfig(config);

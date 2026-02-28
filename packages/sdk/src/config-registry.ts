@@ -6,7 +6,7 @@ export type FeatureDomain =
   | "storage"
   | "memory"
   | "auth"
-  | "telemetry"
+  | "wallet"
   | "mcp"
   | "messaging";
 
@@ -244,27 +244,15 @@ export const ONBOARDING_FIELDS = [
     dependsOn: { fieldId: "auth.type", equals: "header" },
   },
   {
-    id: "telemetry.enabled",
-    domain: "telemetry",
+    id: "wallet.enabled",
+    domain: "wallet",
     target: "config",
-    path: "telemetry.enabled",
+    path: "wallet.enabled",
     kind: "boolean",
-    scopes: ["light", "full"],
-    label: "Enable telemetry",
-    prompt: "Enable telemetry?",
-    defaultValue: true,
-  },
-  {
-    id: "telemetry.otlp",
-    domain: "telemetry",
-    target: "config",
-    path: "telemetry.otlp",
-    kind: "string",
     scopes: ["full"],
-    label: "OTLP endpoint",
-    prompt: "OTLP endpoint (optional)",
-    defaultValue: "",
-    dependsOn: { fieldId: "telemetry.enabled", equals: true },
+    label: "Enable wallet",
+    prompt: "Enable Openfort backend wallet tools?",
+    defaultValue: false,
   },
   {
     id: "messaging.platform",
@@ -316,7 +304,7 @@ export const FEATURE_DOMAIN_ORDER: readonly FeatureDomain[] = [
   "storage",
   "memory",
   "auth",
-  "telemetry",
+  "wallet",
   "mcp",
   "messaging",
 ] as const;

@@ -120,7 +120,6 @@ vi.mock("@poncho-ai/harness", async (importOriginal) => {
   loadPonchoConfig: async () => ({
     auth: { required: false },
     state: { provider: "memory", ttl: 3600 },
-    telemetry: { enabled: false },
   }),
   resolveStateConfig: (config: { state?: unknown }) => config.state,
   createStateStore: () => {
@@ -155,9 +154,6 @@ vi.mock("@poncho-ai/harness", async (importOriginal) => {
   }),
   getAgentStoreDirectory: (identity: { name: string; id: string }) =>
     join("/tmp/.poncho/store", `${identity.name}--${identity.id}`),
-  TelemetryEmitter: class {
-    async emit(): Promise<void> {}
-  },
   createUploadStore: async () => ({
     put: async () => "poncho-upload://test",
     get: async () => Buffer.from(""),
@@ -219,14 +215,14 @@ describe("cli", () => {
         "storage.provider": "local",
         "storage.memory.enabled": true,
         "auth.required": false,
-        "telemetry.enabled": true,
+
       },
       config: buildConfigFromOnboardingAnswers({
         "model.provider": "anthropic",
         "storage.provider": "local",
         "storage.memory.enabled": true,
         "auth.required": false,
-        "telemetry.enabled": true,
+
       }),
       envExample: "ANTHROPIC_API_KEY=sk-ant-...\n",
       envFile: "ANTHROPIC_API_KEY=\n",
@@ -261,7 +257,6 @@ describe("cli", () => {
       interactive: false,
     });
     expect(result.config.storage?.provider).toBe("local");
-    expect(result.config.telemetry?.enabled).toBe(true);
     expect(result.agentModel.provider).toBe("anthropic");
   });
 
@@ -295,7 +290,7 @@ describe("cli", () => {
           "storage.provider": "local",
           "storage.memory.enabled": true,
           "auth.required": false,
-          "telemetry.enabled": true,
+  
         }),
       });
       const secondIntro = await consumeFirstRunIntro(projectDir, {
@@ -340,7 +335,7 @@ describe("cli", () => {
           "storage.provider": "memory",
           "storage.memory.enabled": false,
           "auth.required": true,
-          "telemetry.enabled": false,
+
         }),
       });
       expect(
@@ -367,7 +362,7 @@ describe("cli", () => {
         "storage.provider": "local",
         "storage.memory.enabled": true,
         "auth.required": false,
-        "telemetry.enabled": true,
+
       }),
     });
     expect(intro).toBeUndefined();

@@ -21,6 +21,7 @@ import {
   createMemoryTools,
   type MemoryStore,
 } from "./memory.js";
+import { createWalletTools, resolveWalletConfig } from "./wallet.js";
 import { LocalMcpBridge } from "./mcp.js";
 import { createModelProvider, type ModelProviderFactory } from "./model-factory.js";
 import { buildSkillContextWindow, loadSkillMetadata } from "./skill-context.js";
@@ -29,8 +30,6 @@ import { addPromptCacheBreakpoints } from "./prompt-cache.js";
 import { jsonSchemaToZod } from "./schema-converter.js";
 import type { SkillMetadata } from "./skill-context.js";
 import { createSkillTools, normalizeScriptPolicyPath } from "./skill-tools.js";
-import { LatitudeTelemetry } from "@latitude-data/telemetry";
-import { diag, DiagLogLevel } from "@opentelemetry/api";
 import {
   isSiblingScriptsPattern,
   matchesRelativeScriptPattern,
@@ -312,30 +311,9 @@ When modifying \`AGENT.md\`, follow these rules strictly:
 - **Add env vars to \`.env\`, not \`.env.example\`.** When the user needs new environment variables, add them directly to the existing \`.env\` file (with placeholder values if needed). Do not create or modify \`.env.example\` — the user manages their secrets in \`.env\`.
 - **Do not create files the user didn't ask for.** Only create or modify files that are directly required by the user's request. Do not speculatively create documentation files, READMEs, guides, or any other artifacts unless explicitly asked.
 
-## Telemetry Configuration (\`poncho.config.js\`)
-
-When configuring Latitude telemetry, use **exactly** these field names:
-
-\`\`\`javascript
-telemetry: {
-  enabled: true,
-  latitude: {
-    apiKey: process.env.LATITUDE_API_KEY,       // NOT "apiKeyEnv"
-    projectId: process.env.LATITUDE_PROJECT_ID, // string or number
-    path: "your/prompt-path",                   // optional, defaults to agent name
-  },
-},
-\`\`\`
-
-- The field is \`apiKey\` (not \`apiKeyEnv\`, \`api_key\`, or \`key\`).
-- The field is \`projectId\` (not \`project_id\`, \`projectID\`, or \`project\`).
-- \`path\` must only contain letters, numbers, hyphens, underscores, dots, and slashes.
-- For a generic OTLP endpoint instead: \`telemetry: { otlp: process.env.OTEL_EXPORTER_OTLP_ENDPOINT }\`.
-- Always read the env vars from \`process.env\` — do not hardcode secrets in \`poncho.config.js\`.
-
 ## When users ask about customization:
 
-- Explain and edit \`poncho.config.js\` for model/provider, storage+memory, auth, telemetry, and MCP settings.
+- Explain and edit \`poncho.config.js\` for model/provider, storage+memory, auth, and MCP settings.
 - Help create or update local skills under \`skills/<skill-name>/SKILL.md\`.
 - For executable scripts, use a sibling \`scripts/\` directory next to \`AGENT.md\` or \`SKILL.md\`; run via \`run_skill_script\`.
 - To use a custom script folder (for example \`tools/\`), declare it in \`allowed-tools\` and gate sensitive paths with \`approval-required\` in frontmatter.
@@ -350,7 +328,7 @@ telemetry: {
   \`mcp: [{ name: "linear", url: "https://mcp.linear.app/mcp", auth: { type: "bearer", tokenEnv: "LINEAR_TOKEN" } }]\`
 - If shell/CLI access exists, you can use \`poncho mcp add --url ... --name ... --auth-bearer-env ...\`, then \`poncho mcp tools list <server>\` and \`poncho mcp tools select <server>\`.
 - If shell/CLI access is unavailable, ask the user to run needed commands and provide exact copy-paste commands.
-- For setup, skills, MCP, auth, storage, telemetry, or "how do I..." questions, proactively read \`README.md\` with \`read_file\` before answering.
+- For setup, skills, MCP, auth, storage, or "how do I..." questions, proactively read \`README.md\` with \`read_file\` before answering.
 - Prefer quoting concrete commands and examples from \`README.md\` over guessing.
 - Keep edits minimal, preserve unrelated settings/code, and summarize what changed.`;
 
@@ -369,8 +347,6 @@ export class AgentHarness {
   private skillFingerprint = "";
   private readonly activeSkillNames = new Set<string>();
   private readonly registeredMcpToolNames = new Set<string>();
-  private latitudeTelemetry?: LatitudeTelemetry;
-  private insideTelemetryCapture = false;
 
   private parsedAgent?: ParsedAgent;
   private mcpBridge?: LocalMcpBridge;
@@ -725,155 +701,25 @@ export class AgentHarness {
         }),
       );
     }
+    const walletConfig = resolveWalletConfig(config);
+    if (walletConfig) {
+      this.dispatcher.registerMany(createWalletTools(walletConfig));
+    }
     await bridge.startLocalServers();
     await bridge.discoverTools();
     await this.refreshMcpTools("initialize");
-
-    // Initialize Latitude telemetry once so the OpenTelemetry global state
-    // (context manager, tracer provider, propagator) is set up exactly once.
-    // Creating a new LatitudeTelemetry per run would break on the second call
-    // because @opentelemetry/api silently ignores repeated global registrations.
-    const telemetryEnabled = config?.telemetry?.enabled !== false;
-    const latitudeApiKey = config?.telemetry?.latitude?.apiKey;
-    const rawProjectId = config?.telemetry?.latitude?.projectId;
-    const latitudeProjectId = typeof rawProjectId === 'string' ? parseInt(rawProjectId, 10) : rawProjectId;
-    const latitudeBlock = config?.telemetry?.latitude;
-    if (telemetryEnabled && latitudeApiKey && latitudeProjectId) {
-      // Surface genuine OTLP export failures. Suppress "duplicate registration"
-      // errors that fire when the dev server re-initializes the harness — the
-      // first registration persists and telemetry keeps working.
-      diag.setLogger(
-        {
-          error: (msg, ...args) => {
-            if (typeof msg === "string" && msg.includes("Attempted duplicate registration")) return;
-            console.error(`[poncho][otel] ${msg}`, ...args);
-          },
-          warn: () => {},
-          info: () => {},
-          debug: () => {},
-          verbose: () => {},
-        },
-        DiagLogLevel.ERROR,
-      );
-      this.latitudeTelemetry = new LatitudeTelemetry(latitudeApiKey, { disableBatch: true });
-    } else if (telemetryEnabled && latitudeBlock && (!latitudeApiKey || !latitudeProjectId)) {
-      const missing: string[] = [];
-      if (!latitudeApiKey) missing.push("apiKey");
-      if (!latitudeProjectId) missing.push("projectId");
-      const unknownKeys = Object.keys(latitudeBlock).filter(
-        (k) => !["apiKey", "projectId", "path", "documentPath"].includes(k),
-      );
-      const hint = unknownKeys.length > 0
-        ? ` (found unknown key${unknownKeys.length > 1 ? "s" : ""}: ${unknownKeys.join(", ")} – did you mean "apiKey"?)`
-        : "";
-      console.warn(
-        `[poncho][telemetry] Latitude telemetry is configured but missing: ${missing.join(", ")}${hint}. Traces will NOT be sent.`,
-      );
-    }
   }
 
   async shutdown(): Promise<void> {
     await this.mcpBridge?.stopLocalServers();
-    if (this.latitudeTelemetry) {
-      await this.latitudeTelemetry.shutdown().catch((err) => {
-        console.warn(
-          `[poncho][telemetry] Latitude telemetry shutdown error: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-        );
-      });
-      this.latitudeTelemetry = undefined;
-    }
   }
 
   listTools(): ToolDefinition[] {
     return this.dispatcher.list();
   }
 
-  /**
-   * Wraps the run() generator with Latitude telemetry capture for complete trace coverage
-   * Streams events in real-time using an event queue pattern
-   */
   async *runWithTelemetry(input: RunInput): AsyncGenerator<AgentEvent> {
-    const config = this.loadedConfig;
-    const telemetry = this.latitudeTelemetry;
-
-    if (telemetry) {
-      const rawProjectId = config?.telemetry?.latitude?.projectId;
-      const projectId = (typeof rawProjectId === 'string' ? parseInt(rawProjectId, 10) : rawProjectId) as number;
-      const rawPath = config?.telemetry?.latitude?.path ?? this.parsedAgent?.frontmatter.name ?? 'agent';
-      // Sanitize path for Latitude's DOCUMENT_PATH_REGEXP: /^([\w-]+\/)*([\w-.])+$/
-      const path = rawPath.replace(/[^\w\-./]/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '') || 'agent';
-
-      const conversationUuid = input.conversationId ?? (
-        typeof input.parameters?.__activeConversationId === "string"
-          ? input.parameters.__activeConversationId
-          : undefined
-      );
-
-      console.info(
-        `[poncho][telemetry] Latitude telemetry active – projectId=${projectId}, path="${path}"${conversationUuid ? `, conversation="${conversationUuid}"` : ""}`,
-      );
-
-      // Event queue for streaming events in real-time
-      const eventQueue: AgentEvent[] = [];
-      let queueResolve: ((value: void) => void) | null = null;
-      let generatorDone = false;
-      let generatorError: Error | null = null;
-
-      // Start the generator inside telemetry.capture() (runs in background)
-      const capturePromise = telemetry.capture({ projectId, path, conversationUuid }, async () => {
-        this.insideTelemetryCapture = true;
-        try {
-          for await (const event of this.run(input)) {
-            eventQueue.push(event);
-            if (queueResolve) {
-              const resolve = queueResolve;
-              queueResolve = null;
-              resolve();
-            }
-          }
-        } catch (error) {
-          generatorError = error as Error;
-        } finally {
-          this.insideTelemetryCapture = false;
-          generatorDone = true;
-          if (queueResolve) {
-            queueResolve();
-            queueResolve = null;
-          }
-        }
-      });
-
-      // Yield events from the queue as they arrive
-      try {
-        while (!generatorDone || eventQueue.length > 0) {
-          if (eventQueue.length > 0) {
-            yield eventQueue.shift()!;
-          } else if (!generatorDone) {
-            // Wait for next event
-            await new Promise<void>((resolve) => {
-              queueResolve = resolve;
-            });
-          }
-        }
-
-        if (generatorError) {
-          throw generatorError;
-        }
-      } finally {
-        try {
-          await capturePromise;
-        } finally {
-          // Flush pending spans but do NOT shutdown — the LatitudeTelemetry
-          // instance is reused across runs. Shutdown happens in harness.shutdown().
-          await telemetry.flush().catch(() => {});
-        }
-      }
-    } else {
-      // No telemetry configured, just pass through
-      yield* this.run(input);
-    }
+    yield* this.run(input);
   }
 
   async *run(input: RunInput): AsyncGenerator<AgentEvent> {
@@ -1273,10 +1119,6 @@ ${boundedMainMemory.trim()}`
         const modelInstance = this.modelProvider(modelName);
         const cachedMessages = addPromptCacheBreakpoints(coreMessages, modelInstance);
 
-        // Stream response using Vercel AI SDK with telemetry enabled
-        const telemetryEnabled = this.loadedConfig?.telemetry?.enabled !== false;
-        const latitudeApiKey = this.loadedConfig?.telemetry?.latitude?.apiKey;
-
         const result = await streamText({
           model: modelInstance,
           system: integrityPrompt,
@@ -1285,9 +1127,6 @@ ${boundedMainMemory.trim()}`
           temperature,
           abortSignal: input.abortSignal,
           ...(typeof maxTokens === "number" ? { maxTokens } : {}),
-          experimental_telemetry: {
-            isEnabled: telemetryEnabled && !!latitudeApiKey,
-          },
         });
         // Stream text chunks — enforce overall run timeout per chunk.
         // The top-of-step timeout check cannot fire while we are
@@ -1538,13 +1377,6 @@ ${boundedMainMemory.trim()}`
             return;
           }
           if (!approved) {
-            if (this.insideTelemetryCapture && this.latitudeTelemetry) {
-              const deniedSpan = this.latitudeTelemetry.span.tool({
-                name: runtimeToolName,
-                call: { id: call.id, arguments: call.input },
-              });
-              deniedSpan.end({ result: { value: "Tool execution denied by approval policy", isError: true } });
-            }
             yield pushEvent({
               type: "tool:approval:denied",
               approvalId,
@@ -1578,21 +1410,6 @@ ${boundedMainMemory.trim()}`
         return;
       }
 
-      // Create telemetry tool spans so tool calls appear in Latitude traces
-      type ToolSpanHandle = { end: (opts: { result: { value: unknown; isError: boolean } }) => void };
-      const toolSpans = new Map<string, ToolSpanHandle>();
-      if (this.insideTelemetryCapture && this.latitudeTelemetry) {
-        for (const call of approvedCalls) {
-          toolSpans.set(
-            call.id,
-            this.latitudeTelemetry.span.tool({
-              name: call.name,
-              call: { id: call.id, arguments: call.input },
-            }),
-          );
-        }
-      }
-
       const batchResults =
         approvedCalls.length > 0
           ? await this.dispatcher.executeBatch(approvedCalls, toolContext)
@@ -1604,9 +1421,7 @@ ${boundedMainMemory.trim()}`
       }
 
       for (const result of batchResults) {
-        const span = toolSpans.get(result.callId);
         if (result.error) {
-          span?.end({ result: { value: result.error, isError: true } });
           yield pushEvent({
             type: "tool:error",
             tool: result.tool,
@@ -1620,7 +1435,6 @@ ${boundedMainMemory.trim()}`
             content: `Tool error: ${result.error}`,
           });
         } else {
-          span?.end({ result: { value: result.output ?? null, isError: false } });
           yield pushEvent({
             type: "tool:completed",
             tool: result.tool,
