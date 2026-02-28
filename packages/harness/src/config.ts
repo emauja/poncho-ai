@@ -4,6 +4,7 @@ import { createJiti } from "jiti";
 import type { MemoryConfig } from "./memory.js";
 import type { McpConfig } from "./mcp.js";
 import type { StateConfig } from "./state.js";
+import type { WalletConfig } from "./wallet.js";
 
 export interface StorageConfig {
   provider?: "local" | "memory" | "redis" | "upstash" | "dynamodb";
@@ -68,22 +69,12 @@ export interface PonchoConfig extends McpConfig {
   };
   memory?: MemoryConfig;
   storage?: StorageConfig;
-  telemetry?: {
-    enabled?: boolean;
-    otlp?: string;
-    latitude?: {
-      apiKey?: string;
-      projectId?: string | number;
-      path?: string;
-      documentPath?: string;
-    };
-    handler?: (event: unknown) => Promise<void> | void;
-  };
   skills?: Record<string, Record<string, unknown>>;
   /** Extra directories (relative to project root) to scan for skills.
    *  `skills/` and `.poncho/skills/` are always scanned. */
   skillPaths?: string[];
   uploads?: UploadsConfig;
+  wallet?: WalletConfig;
   build?: {
     vercel?: Record<string, unknown>;
     docker?: Record<string, unknown>;

@@ -333,20 +333,19 @@ export const buildConfigFromOnboardingAnswers = (
     maybeSet(auth, "headerName", answers["auth.headerName"]);
   }
 
-  const telemetryEnabled = Boolean(answers["telemetry.enabled"] ?? true);
-  const telemetry: NonNullable<PonchoConfig["telemetry"]> = {
-    enabled: telemetryEnabled,
-  };
-  maybeSet(telemetry, "otlp", answers["telemetry.otlp"]);
-
   const messagingPlatform = String(answers["messaging.platform"] ?? "none");
+
+  const walletEnabled = Boolean(answers["wallet.enabled"] ?? false);
 
   const config: PonchoConfig = {
     mcp: [],
     auth,
     storage,
-    telemetry,
   };
+
+  if (walletEnabled) {
+    config.wallet = { enabled: true };
+  }
 
   if (messagingPlatform !== "none") {
     config.messaging = [{ platform: messagingPlatform as "slack" }];
@@ -362,7 +361,7 @@ export const isDefaultOnboardingConfig = (
     return true;
   }
   const topLevelKeys = Object.keys(config);
-  const allowedTopLevel = new Set(["mcp", "auth", "storage", "telemetry", "messaging"]);
+  const allowedTopLevel = new Set(["mcp", "auth", "storage", "wallet", "messaging"]);
   if (topLevelKeys.some((key) => !allowedTopLevel.has(key))) {
     return false;
   }
@@ -389,14 +388,6 @@ export const isDefaultOnboardingConfig = (
   const memoryEnabled = config.storage?.memory?.enabled ?? true;
   const maxRecallConversations = config.storage?.memory?.maxRecallConversations ?? 20;
   if (!memoryEnabled || maxRecallConversations !== 20) {
-    return false;
-  }
-  const telemetryEnabled = config.telemetry?.enabled ?? true;
-  const telemetryHasExtra =
-    typeof config.telemetry?.otlp !== "undefined" ||
-    typeof config.telemetry?.latitude !== "undefined" ||
-    typeof config.telemetry?.handler !== "undefined";
-  if (!telemetryEnabled || telemetryHasExtra) {
     return false;
   }
   return true;
@@ -499,17 +490,6 @@ const collectEnvFileLines = (answers: OnboardingAnswers): string[] => {
         ? "# Storage (Local file): no extra env vars required."
         : "# Storage (In-memory): no extra env vars required, data resets on restart.",
     );
-    lines.push("");
-  }
-
-  const telemetryEnabled = Boolean(answers["telemetry.enabled"] ?? true);
-  if (telemetryEnabled) {
-    lines.push("# Telemetry (optional)");
-    lines.push("# Latitude telemetry setup: https://docs.latitude.so/");
-    lines.push("# If not using Latitude yet, you can leave these empty.");
-    lines.push("LATITUDE_API_KEY=");
-    lines.push("LATITUDE_PROJECT_ID=");
-    lines.push("LATITUDE_PATH=");
     lines.push("");
   }
 

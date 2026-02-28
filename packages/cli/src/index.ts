@@ -13,7 +13,6 @@ import { fileURLToPath } from "node:url";
 import {
   AgentHarness,
   LocalMcpBridge,
-  TelemetryEmitter,
   createConversationStore,
   createUploadStore,
   deriveUploadKey,
@@ -496,7 +495,7 @@ Skill authoring guardrails:
 Core files:
 
 - \`AGENT.md\`: behavior, model selection, runtime guidance
-- \`poncho.config.js\`: runtime config (storage, auth, telemetry, MCP, tools)
+- \`poncho.config.js\`: runtime config (storage, auth, MCP, tools)
 - \`.env\`: secrets and environment variables (loaded before the harness starts, so \`process.env\` is available in skill scripts)
 
 Example \`poncho.config.js\`:
@@ -512,9 +511,6 @@ export default {
   },
   auth: {
     required: false,
-  },
-  telemetry: {
-    enabled: true,
   },
   mcp: [
     {
@@ -1392,7 +1388,6 @@ export const createRequestHandler = async (options?: {
       }),
   });
   await harness.initialize();
-  const telemetry = new TelemetryEmitter(config?.telemetry);
   const identity = await ensureAgentIdentity(workingDir);
   const conversationStore = createConversationStore(resolveStateConfig(config), {
     workingDir,
@@ -2218,7 +2213,7 @@ export const createRequestHandler = async (options?: {
           ) {
             assistantResponse = event.result.response;
           }
-          await telemetry.emit(event);
+
           broadcastEvent(conversationId, event);
           try {
             response.write(formatSseEvent(event));
@@ -2464,7 +2459,7 @@ export const createRequestHandler = async (options?: {
               assistantResponse = event.result.response;
             }
           }
-          await telemetry.emit(event);
+
         }
 
         if (currentTools.length > 0) {
@@ -2737,7 +2732,6 @@ export const runOnce = async (
   const config = await loadPonchoConfig(workingDir);
   const uploadStore = await createUploadStore(config?.uploads, workingDir);
   const harness = new AgentHarness({ workingDir, uploadStore });
-  const telemetry = new TelemetryEmitter(config?.telemetry);
   await harness.initialize();
 
   const fileInputs: FileInput[] = await Promise.all(
@@ -2761,15 +2755,11 @@ export const runOnce = async (
 
   if (options.json) {
     const output = await harness.runToCompletion(input);
-    for (const event of output.events) {
-      await telemetry.emit(event);
-    }
     process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     return;
   }
 
   for await (const event of harness.runWithTelemetry(input)) {
-    await telemetry.emit(event);
     if (event.type === "model:chunk") {
       process.stdout.write(event.content);
     }

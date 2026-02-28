@@ -28,13 +28,13 @@ const summarizeConfig = (config: PonchoConfig | undefined): string[] => {
   const provider = config?.storage?.provider ?? config?.state?.provider ?? "local";
   const memoryEnabled = config?.storage?.memory?.enabled ?? config?.memory?.enabled ?? false;
   const authRequired = config?.auth?.required ?? false;
-  const telemetryEnabled = config?.telemetry?.enabled ?? true;
+  const walletEnabled = config?.wallet?.enabled ?? false;
   const messagingPlatforms = (config?.messaging ?? []).map((m) => m.platform);
   return [
     `storage: ${provider}`,
     `memory tools: ${memoryEnabled ? "enabled" : "disabled"}`,
     `auth: ${authRequired ? "required" : "not required"}`,
-    `telemetry: ${telemetryEnabled ? "enabled" : "disabled"}`,
+    `wallet: ${walletEnabled ? "enabled" : "disabled"}`,
     ...(messagingPlatforms.length > 0
       ? [`messaging: ${messagingPlatforms.join(", ")}`]
       : []),
@@ -128,7 +128,7 @@ export const consumeFirstRunIntro = async (
     "- **Configure the model**: Switch providers (OpenAI, Anthropic, etc.) or models",
     "- **Set up storage**: Use local files, Upstash, or other backends",
     "- **Enable auth**: Add bearer tokens or custom authentication",
-    "- **Turn on telemetry**: Track usage with OpenTelemetry/OTLP",
+    "- **Enable wallet**: Add Openfort backend wallet tools for blockchain operations",
     "- **Add MCP servers**: Connect external tool servers",
     "- **Schedule cron jobs**: Set up recurring tasks in AGENT.md frontmatter",
     "- **Connect to Slack**: Set up messaging so users can @mention this agent in Slack",
